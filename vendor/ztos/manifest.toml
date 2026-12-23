@@ -1,0 +1,52 @@
+# ztOSIAL staging manifest: Samsung Galaxy Note8 Exynos (greatlte).
+# Only the generic required interfaces are enabled. Their availability is
+# detected from real mainline Linux nodes at runtime; this file does not claim
+# that a currently unavailable Note8 driver works.
+
+[device]
+codename = "samsung-greatlte"
+name = "Samsung Galaxy Note8 Exynos (bring-up)"
+soc = "Samsung Exynos 8895"
+gpu = "ARM Mali-G71 MP20"
+form_factor = "phone"
+scale = 2.5
+
+[gsi]
+min = "0.2.3"
+
+[ial.Power1]
+backend = "generic"
+
+[ial.Perf1]
+backend = "generic"
+thermal_unit = "millicelsius"
+thermal_marks = [70, 76, 82]
+hotplug = false
+keep_online = [0]
+
+[ial.Display1]
+backend = "generic"
+
+[ial.Sleep1]
+backend = "generic"
+
+[ial.Sensors1]
+backend = "none"
+
+[ial.Haptics1]
+backend = "none"
+
+[ial.Lights1]
+backend = "none"
+
+[ial.Modem1]
+backend = "none"
+
+[ial.CallAudio1]
+backend = "none"
+
+[ial.AudioDevice1]
+backend = "none"
+
+[ial.Accel1]
+backend = "generic"

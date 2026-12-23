@@ -1,0 +1,9 @@
+# ztOS on the Galaxy Note8 (greatlte): the kernel is ztOS's own boot image
+# (devices/samsung-greatlte/kernel/build-boot.sh), never a package. The
+# phone's firmware will be copied from its own partitions at first boot once
+# the Note 8's layout is mapped (bring-up: see README.md).
+
+# The Note 8 has the S8+'s BCM4361 WiFi/Bluetooth; bluez goes in already so
+# the stack is present the moment the probe proves the driver.
+bluez
+bluez-utils

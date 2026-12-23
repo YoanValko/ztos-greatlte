@@ -1,0 +1,5 @@
+# ztOS root staging for the Samsung Galaxy Note8 Exynos (greatlte).
+# The recovery tree identifies USERDATA by GPT name; a future, tested Note8
+# initramfs must mount the filesystem by this label. No installer is supplied.
+LABEL=ztos-root  /  ext4  rw,noatime,errors=remount-ro  0  1
+binder  /dev/binderfs  binder  defaults,nofail  0  0

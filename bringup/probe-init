@@ -1,0 +1,98 @@
+#!/bin/busybox sh
+# greatlte bring-up probe init: collect a hardware report from the mainline
+# kernel and save it to the CACHE partition (safe: Android and TWRP both
+# treat CACHE as scratch; TWRP mounts it at /cache), then reboot to TWRP.
+# USERDATA is never mounted or written. Everything also goes to /dev/kmsg,
+# so the report is on screen and in pstore for the next boot.
+/bin/busybox --install -s /bin 2>/dev/null
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /sys/fs/pstore
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+
+log() { echo "probe: $*" > /dev/kmsg; }
+log "=== greatlte hardware probe, mainline $(uname -r) ==="
+
+L=/tmp/ztos-bringup.log
+{
+	echo "=== ztOS greatlte bring-up probe ==="
+	echo "--- uname ---"; uname -a
+	echo "--- cmdline ---"; cat /proc/cmdline
+	echo "--- cpuinfo ---"; cat /proc/cpuinfo
+	echo "--- dmesg (full) ---"; dmesg
+	echo "--- interrupts ---"; cat /proc/interrupts
+	echo "--- block devices (PARTNAME inventory) ---"
+	for u in /sys/class/block/*/uevent; do
+		echo "$u:"; cat "$u"; echo
+	done
+	echo "--- power supplies ---"
+	for p in /sys/class/power_supply/*/; do
+		[ -d "$p" ] || continue
+		echo "[$p]"
+		for f in "$p"*; do
+			[ -f "$f" ] && echo "  $(basename "$f") = $(cat "$f" 2>/dev/null)"
+		done
+	done
+	echo "--- input devices (touchscreen?) ---"
+	cat /proc/bus/input/devices
+	echo "--- graphics / framebuffer / backlight ---"
+	ls -la /sys/class/graphics/ /sys/class/backlight/ 2>/dev/null
+	for b in /sys/class/backlight/*/brightness; do
+		[ -e "$b" ] && echo "$b = $(cat "$b")"
+	done
+	echo "--- thermal ---"
+	for t in /sys/class/thermal/thermal_zone*/temp; do
+		[ -e "$t" ] && echo "$t = $(cat "$t")"
+	done
+	echo "--- cpufreq ---"
+	for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq; do
+		[ -e "$c" ] && echo "$c = $(cat "$c")"
+	done
+	echo "--- net ---"; ls /sys/class/net
+	echo "--- i2c bus ---"; ls /sys/bus/i2c/devices 2>/dev/null
+	echo "--- spi bus ---"; ls /sys/bus/spi/devices 2>/dev/null
+	echo "--- udc (USB gadget) ---"
+	ls -la /sys/class/udc 2>/dev/null
+	for s in /sys/class/udc/*/state; do
+		[ -e "$s" ] && echo "$s = $(cat "$s")"
+	done
+	echo "--- regulators (count) ---"; ls /sys/class/regulator | wc -l
+	echo "--- pstore (previous boot) ---"
+	ls /sys/fs/pstore 2>/dev/null
+	cat /sys/fs/pstore/* 2>/dev/null
+	echo "=== end of probe ==="
+} > "$L" 2>&1
+log "report in $(wc -c < "$L") bytes"
+
+# save it on CACHE, found by GPT name (never by sdaN number)
+cachename=
+for u in /sys/class/block/*/uevent; do
+	if grep -qx 'PARTNAME=CACHE' "$u" 2>/dev/null; then
+		cachename=$(sed -n 's/^DEVNAME=//p' "$u")
+		break
+	fi
+done
+if [ -n "$cachename" ]; then
+	if mount -t ext4 -o rw "/dev/$cachename" /mnt 2>/dev/null; then
+		cp "$L" /mnt/ztos-bringup.log
+		sync
+		umount /mnt 2>/dev/null
+		log "saved to CACHE:/ztos-bringup.log ($cachename)"
+		echo "LOG SAVED TO CACHE - REBOOTING TO TWRP" > /dev/tty0
+	else
+		log "cannot mount /dev/$cachename (CACHE)"
+		echo "CACHE MOUNT FAILED - LOG IN PSTORE" > /dev/tty0
+	fi
+else
+	log "no CACHE partition found"
+	echo "NO CACHE FOUND - LOG IN PSTORE" > /dev/tty0
+fi
+
+# let the display show the kernel log / Tux a little longer, then back to TWRP
+sleep 20
+log "probe done, rebooting to recovery"
+echo "REBOOTING TO TWRP" > /dev/tty0
+/bin/rbt recovery
+sleep 5
+reboot -f

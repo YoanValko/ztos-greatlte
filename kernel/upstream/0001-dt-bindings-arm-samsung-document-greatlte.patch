@@ -1,0 +1,24 @@
+From: Trần Trung Nhân <nhan.094.vn@gmail.com>
+Subject: [PATCH v2 1/2] dt-bindings: arm: samsung: Document greatlte board binding
+Date: Wed, 18 Nov 2026 03:44:01 -0500
+
+Imported verbatim from the upstream submission:
+https://lore.kernel.org/all/20261118-upstream-greatlte-dts-v2-1-bc2f23ce81c6@gmail.com/
+
+---
+ Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml b/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml
+index 6ac7f895351e..088995a32a03 100644
+--- a/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml
++++ b/Documentation/devicetree/bindings/arm/samsung/samsung-boards.yaml
+@@ -247,6 +247,7 @@ properties:
+       items:
+         - enum:
+             - samsung,dreamlte # Samsung Galaxy S8 (SM-G950F)
++            - samsung,greatlte # Samsung Galaxy Note8 (SM-N950N)
+         - const: samsung,exynos8895
+       description: Exynos9810 based boards
+-- 
+2.43.0
