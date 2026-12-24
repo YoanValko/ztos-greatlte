@@ -1,0 +1,113 @@
+diff --git a/arch/arm64/boot/dts/exynos/exynos8895.dtsi b/arch/arm64/boot/dts/exynos/exynos8895.dtsi
+index dcfa79a3c..965d0156f 100644
+--- a/arch/arm64/boot/dts/exynos/exynos8895.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos8895.dtsi
+@@ -103,7 +103,6 @@ cpu0: cpu@100 {
+ 			cpu-idle-states = <&little_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu1: cpu@101 {
+@@ -116,7 +115,6 @@ cpu1: cpu@101 {
+ 			cpu-idle-states = <&little_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu2: cpu@102 {
+@@ -129,7 +127,6 @@ cpu2: cpu@102 {
+ 			cpu-idle-states = <&little_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu3: cpu@103 {
+@@ -142,7 +139,6 @@ cpu3: cpu@103 {
+ 			cpu-idle-states = <&little_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu4: cpu@0 {
+@@ -155,7 +151,6 @@ cpu4: cpu@0 {
+ 			cpu-idle-states = <&big_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl0_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu5: cpu@1 {
+@@ -168,7 +163,6 @@ cpu5: cpu@1 {
+ 			cpu-idle-states = <&big_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl0_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu6: cpu@2 {
+@@ -181,7 +175,6 @@ cpu6: cpu@2 {
+ 			cpu-idle-states = <&big_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl0_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 
+ 		cpu7: cpu@3 {
+@@ -194,7 +187,6 @@ cpu7: cpu@3 {
+ 			cpu-idle-states = <&big_cpu_sleep>;
+ 			#cooling-cells = <2>;
+ 			operating-points-v2 = <&cpucl0_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 		};
+ 	};
+ 
+@@ -473,7 +465,6 @@ bus_int: bus-int {
+ 		/* 400 MHz for the highest MIF level */
+ 		samsung,data-clock-ratio = <72>;
+ 		#interconnect-cells = <0>;
+-		interconnects = <&bus_mif>;
+ 	};
+ 
+ 	firmware {
+@@ -2037,7 +2028,6 @@ gpu: gpu@13900000 {
+ 			/* clock and voltage are set by the APM firmware */
+ 			clocks = <&acpm_ipc EXYNOS8895_CLK_ACPM_DVFS_G3D>;
+ 			operating-points-v2 = <&gpu_opp_table>;
+-			interconnects = <&bus_int &bus_mif>;
+ 			#cooling-cells = <2>;
+ 		};
+ 
+diff --git a/drivers/devfreq/exynos-bus.c b/drivers/devfreq/exynos-bus.c
+index ac110ae09..c7d3a32c4 100644
+--- a/drivers/devfreq/exynos-bus.c
++++ b/drivers/devfreq/exynos-bus.c
+@@ -446,17 +446,13 @@ static int exynos_bus_probe(struct platform_device *pdev)
+ 	if (ret < 0)
+ 		goto err;
+ 
+-	/* Create child platform device for the interconnect provider */
+-	if (of_property_present(dev->of_node, "#interconnect-cells")) {
+-		bus->icc_pdev = platform_device_register_data(
+-						dev, "exynos-generic-icc",
+-						PLATFORM_DEVID_AUTO, NULL, 0);
+-
+-		if (IS_ERR(bus->icc_pdev)) {
+-			ret = PTR_ERR(bus->icc_pdev);
+-			goto err;
+-		}
+-	}
++	/*
++	 * ztOS greatlte bring-up: keep the bus devfreq devices, but do not
++	 * instantiate the exynos-generic-icc children yet.  Registering the
++	 * child while this probe is still running lets the PM QoS work item
++	 * touch the parent devfreq before probe completes and the child's
++	 * struct device is corrupted before driver_bound().
++	 */
+ 
+ 	max_state = bus->devfreq->max_state;
+ 	min_freq = (bus->devfreq->freq_table[0] / 1000);

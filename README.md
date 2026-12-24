@@ -126,13 +126,37 @@ adb shell "[ -e $P/USERDATA ]" || P=/dev/block/by-name
 adb shell "ls -l $P/BOOT $P/RECOVERY $P/USERDATA"
 
 # 1. the ext4 root image -> USERDATA (10 GB filesystem; first boot grows it
-#    to the partition size less 1 MiB, keeping Samsung's crypto footer clear)
-adb shell "dd of=$P/USERDATA bs=4M" < build/ztos/greatlte-root.img
+#    to the partition size less 1 MiB, keeping Samsung's crypto footer clear).
+#    /data must be unmounted, and the image streamed from the host into TWRP:
+#    TWRP's shell dd with stdin fails with EFAULT; cat works.
+adb shell "umount /data 2>/dev/null || true"
+dd if=build/greatlte-root.img bs=4M status=progress | \
+    adb shell -T "cat > /dev/block/by-name/USERDATA; echo FLASH-DONE"
 
 # 2. the ztOS boot image -> BOOT only
 adb push out/ztos-greatlte-boot.img /tmp/boot.img
-adb shell "dd if=/tmp/boot.img of=$P/BOOT bs=1M"
+adb shell "dd if=/tmp/boot.img of=/dev/block/by-name/BOOT bs=1M; sync"
 adb reboot
+```
+
+Do **not** use TWRP's GUI "wipe" or "format data" after writing the image.
+Only BOOT and USERDATA are written; VENDOR/ODM/RECOVERY/MODEM are left alone
+(the first boot copies Wi-Fi/BT firmware from VENDOR).
+
+### Boot panic workaround (2026-12-24)
+
+The first ztOS boot reached the ztOS init but panicked at ~3.73 s in
+`device_links_driver_bound()` on the `exynos-generic-icc` child that
+`exynos-bus` creates while probing bus_mif/bus_int. The fix in
+`kernel/patches/0001-greatlte-disable-exynos-icc-until-bringup.patch` keeps
+the bus devfreq devices but defers the `exynos-generic-icc` children and drops
+the `interconnects` properties that would otherwise defer CPU/GPU probe.
+Build the boot image with:
+
+```sh
+D2L_SRC=../dream2lte-mainline STOCK_BOOT=../BOOT.img \
+BUSYBOX=/path/to/busybox BUSYBOX_LOADER=/path/to/ld-musl-aarch64.so.1 \
+devices/samsung-greatlte/kernel/build-boot.sh --dev-recovery
 ```
 
 `DEV_RECOVERY=1` stays in the boot image for now: if the root does not come
