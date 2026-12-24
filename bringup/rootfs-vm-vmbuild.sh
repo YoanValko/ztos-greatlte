@@ -117,7 +117,21 @@ command -v python3 > /dev/null && say "python3 available" || { say "FATAL: no py
 
 if [ -z "${NOBUILD:-}" ]; then
 	say "building ztOS for greatlte (native aarch64, real root)"
-	rm -f /work/ztOS/build/ztos/greatlte/root/var/lib/pacman/db.lck
+	R=/work/ztOS/build/ztos/greatlte/root
+	rm -f "$R/var/lib/pacman/db.lck"
+	if [ -d "$R" ] && [ -f /host/ztOS/build/modefix.tsv ]; then
+		say "repairing ownership/modes of the reused build root"
+		find "$R" -xdev \( -path "$R/home" -o -path "$R/var" -o -path "$R/proc" \
+			-o -path "$R/sys" -o -path "$R/dev" -o -path "$R/run" -o -path "$R/tmp" \) -prune \
+			-o ! -uid 0 -exec chown 0:0 {} +
+		while IFS=$'\t' read -r p mode uid gid; do
+			f="$R/${p#./}"
+			[ -e "$f" ] || continue
+			[ -L "$f" ] && continue
+			cur=$(stat -c '%a' "$f" 2>/dev/null) || continue
+			if [ "$cur" = 777 ]; then chown "$uid:$gid" "$f"; chmod "$mode" "$f"; fi
+		done < /host/ztOS/build/modefix.tsv
+	fi
 	cd /work/ztOS
 	export HOME=/root
 	export ZTOS_REUSE_APPS=1

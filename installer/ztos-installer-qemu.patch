@@ -1,7 +1,7 @@
 diff --git a/installer/ztos_installer/build.py b/installer/ztos_installer/build.py
 old mode 100644
 new mode 100755
-index 5783ce0..9c67db7
+index 5783ce0..36084dc
 --- a/installer/ztos_installer/build.py
 +++ b/installer/ztos_installer/build.py
 @@ -46,7 +46,7 @@ class Fail(Exception):
@@ -89,6 +89,15 @@ index 5783ce0..9c67db7
  
  step "installing ztOS's packages (this is the long part)"
  ch $P -S --needed $PACKAGES
+@@ -456,7 +478,7 @@ fi
+ step "writing the system image"
+ # Re-arm first boot even when building from a previously used root tree.
+ # The image filesystem is smaller than the phone's USERDATA partition.
+-if [ "$TARGET" = dream2lte ]; then
++if [ "$TARGET" = dream2lte ] || [ "$TARGET" = greatlte ]; then
+ 	touch "$R/etc/zboot-firstboot"
+ fi
+ umount -l "$R/var/cache/pacman/pkg" 2>/dev/null || true
 @@ -490,6 +512,7 @@ def run_stage(s: Settings, log: Path) -> None:
          "DEVSRC": os.environ.get("ZTOS_DEVICE") or str(ROOT / "devices" / DEVICES.get(s.target, "none")),
          "DEVROOT": os.environ.get("ZTOS_DEVICE") or str(ROOT),

@@ -26,11 +26,11 @@ fi
 # ztOSIAL: the manifest; generic backends, interfaces not yet ported marked
 # unavailable until the probe reports prove their drivers.
 install -d "$R/vendor/ztos"
-cp -a "$D/vendor/ztos/." "$R/vendor/ztos/"
+cpin "$D/vendor/ztos/." "$R/vendor/ztos/"
 install -m644 "$D/README.md" "$R/vendor/ztos/README-greatlte.md"
 chown -R 0:0 "$R/vendor"
 
-cp -a "$D/overlay/." "$R/"	# fstab, firmware copy, Bluetooth address, audio route
+cpin "$D/overlay/." "$R/"	# fstab, firmware copy, Bluetooth address, audio route
 if [ -f "$R/etc/fstab" ]; then
 	sed -i 's/\([[:space:]]\)default\([,[:space:]]\)/\1defaults\2/g' "$R/etc/fstab"
 fi
@@ -45,7 +45,7 @@ for moddir in "$K"/modules/lib/modules/*/; do
 	kver=$(basename "$moddir")
 	rm -rf "$R/usr/lib/modules/$kver"
 	install -d "$R/usr/lib/modules"
-	cp -a "$moddir" "$R/usr/lib/modules/$kver"
+	cpin "$moddir" "$R/usr/lib/modules/$kver"
 	rm -f "$R/usr/lib/modules/$kver/build" "$R/usr/lib/modules/$kver/source"
 	ch depmod -a "$kver" > /dev/null 2>&1 || true
 done
