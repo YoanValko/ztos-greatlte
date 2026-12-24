@@ -111,25 +111,34 @@ After the probe run, back in TWRP:
 adb pull /cache/ztos-bringup.log
 ```
 
-## Installing the root filesystem (draft — after the rootfs is built)
+## Installing the root filesystem
 
 This **replaces Android on USERDATA**; EFS is never written and BOOT/RECOVERY
 backups must be kept. The Note8 GPT names (from the probe) are
-`BOOT=sda7`, `RECOVERY=sda8`, `USERDATA=sda25` (`/dev/block/by-name/...`).
+`BOOT=sda7`, `RECOVERY=sda8`, `USERDATA=sda25`; always go by name (`P` below),
+never by number.
 
 ```sh
-# in TWRP, from the host (root.img is the built ext4 root, 10 GB, sparse):
-adb push build/ztos/greatlte/root.img /tmp/root.img
-adb shell 'dd if=/tmp/root.img of=/dev/block/by-name/USERDATA bs=4M'
-# then flash the ztOS boot image to BOOT only:
+# in TWRP, with the phone on USB. Never push a 10 GB image to TWRP's /tmp:
+# stream it straight into the USERDATA block device instead.
+P=/dev/block/platform/11120000.ufs/by-name
+adb shell "[ -e $P/USERDATA ]" || P=/dev/block/by-name
+adb shell "ls -l $P/BOOT $P/RECOVERY $P/USERDATA"
+
+# 1. the ext4 root image -> USERDATA (10 GB filesystem; first boot grows it
+#    to the partition size less 1 MiB, keeping Samsung's crypto footer clear)
+adb shell "dd of=$P/USERDATA bs=4M" < build/ztos/greatlte-root.img
+
+# 2. the ztOS boot image -> BOOT only
 adb push out/ztos-greatlte-boot.img /tmp/boot.img
-adb shell 'dd if=/tmp/boot.img of=/dev/block/by-name/BOOT bs=1M'
+adb shell "dd if=/tmp/boot.img of=$P/BOOT bs=1M"
 adb reboot
 ```
 
 `DEV_RECOVERY=1` stays in the boot image for now: if the root does not come
 up, resetting the phone lands in TWRP. `zboot-firstboot` on first boot grows
-the root filesystem into USERDATA and creates the user.
+the root filesystem into USERDATA, initializes pacman's keys and runs
+`ztos-user-dropins`; the account `ztos` / `ztos` is already in the image.
 
 ## Bring-up gates
 
