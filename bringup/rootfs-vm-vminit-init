@@ -1,0 +1,18 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin 2>/dev/null
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+for m in virtio_mmio netfs 9pnet 9pnet_virtio 9p failover net_failover virtio_net; do
+	insmod /modules/$m.ko 2>/dev/null
+done
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts 2>/dev/null
+mount -t tmpfs tmpfs /dev/shm 2>/dev/null
+ln -sf /proc/self/fd /dev/fd
+ln -sf /proc/self/fd/0 /dev/stdin
+ln -sf /proc/self/fd/1 /dev/stdout
+ln -sf /proc/self/fd/2 /dev/stderr
+mkdir -p /sysroot
+mount -t ext4 /dev/vda /sysroot || { echo "CANNOT MOUNT ROOT"; sleep 6000; }
+exec switch_root /sysroot /vmbuild.sh

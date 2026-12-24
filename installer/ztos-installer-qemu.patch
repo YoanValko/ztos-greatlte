@@ -1,7 +1,7 @@
 diff --git a/installer/ztos_installer/build.py b/installer/ztos_installer/build.py
 old mode 100644
 new mode 100755
-index 5783ce0..9ea83ee
+index 5783ce0..9c67db7
 --- a/installer/ztos_installer/build.py
 +++ b/installer/ztos_installer/build.py
 @@ -46,7 +46,7 @@ class Fail(Exception):
@@ -35,7 +35,29 @@ index 5783ce0..9ea83ee
          missing.append(f"qemu-user-static + qemu-user-static-binfmt (to run {arch} programs)")
      user = os.environ.get("USER", "")
      subuid = Path("/etc/subuid").read_text() if Path("/etc/subuid").exists() else ""
-@@ -228,10 +232,19 @@ mount -t tmpfs tmpfs "$R/tmp"
+@@ -146,6 +150,10 @@ def fetch_tarball(arch: str = "aarch64"):
+ def build_apps(stage: Path, arch: str = "aarch64"):
+     """Build the selected default system apps for the system's architecture."""
+     out = stage / "apps"
++    # ZTOS_REUSE_APPS: a prebuilt apps/ directory (built by another host with
++    # the same SDK) is kept, for build VMs without a Qt uic.
++    if os.environ.get("ZTOS_REUSE_APPS") and out.is_dir() and any(out.iterdir()):
++        return
+     # A reused staging directory must not keep apps removed from the defaults.
+     if out.exists():
+         shutil.rmtree(out)
+@@ -220,6 +228,10 @@ if [ "$FRESH" = 1 ] || [ ! -e "$R/.ztos-unpacked" ]; then
+ 	fi
+ 	touch "$R/.ztos-unpacked"
+ fi
++# a base tarball made without /dev, /proc, /sys, /tmp, /run still needs the
++# mount points; a lock file in it is never valid
++mkdir -p "$R/dev" "$R/proc" "$R/sys" "$R/tmp" "$R/run"
++rm -f "$R/var/lib/pacman/db.lck"
+ 
+ mount --bind "$R" "$R"
+ mount --rbind /dev "$R/dev"
+@@ -228,10 +240,19 @@ mount -t tmpfs tmpfs "$R/tmp"
  mkdir -p "$PKGCACHE" "$R/var/cache/pacman/pkg"
  mount --bind "$PKGCACHE" "$R/var/cache/pacman/pkg"
  rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
@@ -57,7 +79,7 @@ index 5783ce0..9ea83ee
  	# the kernel is ztOS's own boot image there, never a package
  	sed -i 's/^#\?IgnorePkg *=.*/IgnorePkg   = linux-aarch64 linux-aarch64-headers/' "$R/etc/pacman.conf"
  fi
-@@ -241,7 +254,8 @@ KEYRING=archlinuxarm; [ "$ARCH" = aarch64 ] || KEYRING=archlinux
+@@ -241,7 +262,8 @@ KEYRING=archlinuxarm; [ "$ARCH" = aarch64 ] || KEYRING=archlinux
  ch sh -c "pacman-key --init && pacman-key --populate $KEYRING" > /dev/null
  
  step "updating the base system"
@@ -67,7 +89,7 @@ index 5783ce0..9ea83ee
  
  step "installing ztOS's packages (this is the long part)"
  ch $P -S --needed $PACKAGES
-@@ -490,6 +504,7 @@ def run_stage(s: Settings, log: Path) -> None:
+@@ -490,6 +512,7 @@ def run_stage(s: Settings, log: Path) -> None:
          "DEVSRC": os.environ.get("ZTOS_DEVICE") or str(ROOT / "devices" / DEVICES.get(s.target, "none")),
          "DEVROOT": os.environ.get("ZTOS_DEVICE") or str(ROOT),
          "GSITAR": str(output(s)),
@@ -75,7 +97,7 @@ index 5783ce0..9ea83ee
          "PATH": os.environ.get("PATH", "/usr/bin"),
      }
      script = s.dir / "stage.sh"
-@@ -635,5 +650,8 @@ def build(s: Settings) -> Path:
+@@ -635,5 +658,8 @@ def build(s: Settings) -> Path:
          say(f"ready: {disk} ({disk.stat().st_size // (1024 ** 3)} GB)")
          return disk
      image = s.dir / "root.img"

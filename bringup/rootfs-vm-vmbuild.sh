@@ -9,7 +9,7 @@
 # runs the installer's greatlte build natively, writes root.img back to the
 # share and powers off. Every message goes to the serial console.
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
-exec >/dev/ttyAMA0 2>&1
+[ -c /dev/console ] && exec >/dev/console 2>&1
 say() { echo; echo "=== vmbuild: $* ==="; }
 
 say "mounting"
@@ -73,25 +73,37 @@ ls /host | head
 say "copying the ztOS repository onto the VM disk (except the kernel tree)"
 REPO=/host/ztOS
 mkdir -p /work/ztOS/build/greatlte
-for d in "$REPO"/*; do
-	b=$(basename "$d")
-	case $b in
-	.git|build) continue ;;
-	esac
-	cp -a "$d" /work/ztOS/
-done
-for d in "$REPO"/build/greatlte/*; do
-	b=$(basename "$d")
-	case $b in
-	linux|out) continue ;;
-	esac
-	cp -a "$d" /work/ztOS/build/greatlte/
-done
-mkdir -p /work/ztOS/build/ztos
+if [ -d /work/ztOS/prebuilts ] && [ -d /work/ztOS/build/greatlte/modules ] && [ -d /work/ztOS/installer/ztos_installer ]; then
+	say "repository already on the VM disk: refreshing the small trees"
+	for d in installer devices rootfs os apps sdk ztmetro android ial services scripts design docs; do
+		cp -a "$REPO/$d" /work/ztOS/
+	done
+	cp -a "$REPO/VERSION" /work/ztOS/ 2>/dev/null || true
+else
+	for d in "$REPO"/*; do
+		b=$(basename "$d")
+		case $b in
+		.git|build) continue ;;
+		esac
+		cp -a "$d" /work/ztOS/
+	done
+	for d in "$REPO"/build/greatlte/*; do
+		b=$(basename "$d")
+		case $b in
+		linux|out) continue ;;
+		esac
+		cp -a "$d" /work/ztOS/build/greatlte/
+	done
+fi
+mkdir -p /work/ztOS/build/ztos/greatlte/stage
 cp -a "$REPO/build/alarm.tar.gz" /work/ztOS/build/ 2>/dev/null
+# the default apps, built on the host (it has Qt's uic); build_apps keeps
+# them with ZTOS_REUSE_APPS=1
+cp -a "$REPO/build/ztos/greatlte/stage/apps" /work/ztOS/build/ztos/greatlte/stage/ 2>/dev/null || true
 # keep the previous VM build log if there is one
 cp -a "$REPO/build/ztos/greatlte-vm-build.log" /work/prev-build.log 2>/dev/null
 
+rm -f /var/lib/pacman/db.lck
 say "updating keys and tools (pacman)"
 pacman-key --init || true
 pacman-key --populate archlinuxarm || true
@@ -105,8 +117,10 @@ command -v python3 > /dev/null && say "python3 available" || { say "FATAL: no py
 
 if [ -z "${NOBUILD:-}" ]; then
 	say "building ztOS for greatlte (native aarch64, real root)"
+	rm -f /work/ztOS/build/ztos/greatlte/root/var/lib/pacman/db.lck
 	cd /work/ztOS
 	export HOME=/root
+	export ZTOS_REUSE_APPS=1
 	unset ZTOS_DEVICE ZTOS_QEMU
 	python3 installer/ztos build --target greatlte
 	rc=$?
@@ -114,9 +128,9 @@ if [ -z "${NOBUILD:-}" ]; then
 fi
 
 if [ -e /work/ztOS/build/ztos/greatlte/root.img ]; then
-	say "copying root.img back to the host"
-	cp --sparse=always /work/ztOS/build/ztos/greatlte/root.img /host/ztOS/build/ztos/greatlte-root.img
+	say "compressing root.img for the host share (lz4, 6 threads)"
 	sha256sum /work/ztOS/build/ztos/greatlte/root.img | tee /host/ztOS/build/ztos/greatlte-root.img.sha256
+	lz4 -T6 -1 -f /work/ztOS/build/ztos/greatlte/root.img /host/ztOS/build/ztos/greatlte-root.img.lz4
 	say "root.img delivered to the host share"
 else
 	say "NO root.img produced - see the log above"

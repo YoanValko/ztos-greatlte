@@ -71,6 +71,23 @@ Needs an `aarch64-linux-gnu-` toolchain, `git`, `make`, `python3`, `fdtput`
 (dtc), `bc`, `flex`, `bison`, and `lz4` when the Image is over 38 MiB.
 The first run fetches mainline (shallow) into `build/greatlte/linux`.
 
+## Building the root filesystem
+
+```sh
+installer/ztos build --target greatlte
+# -> build/ztos/greatlte/root.img  (the system, 10 GB ext4, for USERDATA)
+```
+
+The installer needs the `uic` of Qt 6 (`pyside6-uic` on PATH, or
+`/usr/lib/qt6/uic`), `bsdtar`, `mke2fs`, `mtools`, `dosfstools`, a fresh
+`build/alarm.tar.gz` base and — on an x86_64 host — `qemu-user-static`
+plus working `unshare`/`chroot`. If the host cannot create user namespaces
+(Ubuntu 24.04+/26.04's AppArmor restriction) or lacks root, run the build
+inside an aarch64 Arch Linux ARM QEMU VM where root is real:
+`bringup/rootfs-vm-vmbuild.sh` is that VM's init (9p share -> snapshot ->
+native build -> lz4 `root.img` back to the share). `installer/ztos-installer-qemu.patch`
+carries the local installer changes for greatlte and qemu-user.
+
 ## Flashing (from TWRP)
 
 The boot image is flashed to **BOOT** and nothing else; RECOVERY (TWRP) is
