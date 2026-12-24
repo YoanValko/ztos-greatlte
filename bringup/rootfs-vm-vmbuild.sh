@@ -95,12 +95,12 @@ cp -a "$REPO/build/ztos/greatlte-vm-build.log" /work/prev-build.log 2>/dev/null
 say "updating keys and tools (pacman)"
 pacman-key --init || true
 pacman-key --populate archlinuxarm || true
-# one target per call: an unknown name must not abort the whole transaction
-# (ALARM has no uidmap package: newuidmap comes with util-linux, on the disk)
-pacman -Sy --noconfirm python 2>&1 | tail -2
-pacman -Sy --noconfirm mtools 2>&1 | tail -1
-pacman -Sy --noconfirm dosfstools 2>&1 | tail -1
-pacman -Sy --noconfirm libarchive 2>&1 | tail -1
+# the tarball is a year old: full upgrade first (openssl 4 replaces 3, so the
+# old files must be overwritten), otherwise pacman refuses every transaction
+pacman -Syu --noconfirm --overwrite '*' 2>&1 | tail -4
+for p in python mtools dosfstools libarchive sudo; do
+	pacman -S --noconfirm "$p" 2>&1 | tail -1
+done
 command -v python3 > /dev/null && say "python3 available" || { say "FATAL: no python3 - cannot build"; NOBUILD=1; }
 
 if [ -z "${NOBUILD:-}" ]; then

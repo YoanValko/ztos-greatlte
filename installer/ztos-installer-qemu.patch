@@ -1,7 +1,7 @@
 diff --git a/installer/ztos_installer/build.py b/installer/ztos_installer/build.py
 old mode 100644
 new mode 100755
-index 5783ce0..1596401
+index 5783ce0..9ea83ee
 --- a/installer/ztos_installer/build.py
 +++ b/installer/ztos_installer/build.py
 @@ -46,7 +46,7 @@ class Fail(Exception):
@@ -57,7 +57,17 @@ index 5783ce0..1596401
  	# the kernel is ztOS's own boot image there, never a package
  	sed -i 's/^#\?IgnorePkg *=.*/IgnorePkg   = linux-aarch64 linux-aarch64-headers/' "$R/etc/pacman.conf"
  fi
-@@ -490,6 +503,7 @@ def run_stage(s: Settings, log: Path) -> None:
+@@ -241,7 +254,8 @@ KEYRING=archlinuxarm; [ "$ARCH" = aarch64 ] || KEYRING=archlinux
+ ch sh -c "pacman-key --init && pacman-key --populate $KEYRING" > /dev/null
+ 
+ step "updating the base system"
+-ch $P -Syu
++# the bundled tarball is a year old: overwrite files replaced upstream (openssl 3 -> 4)
++ch $P -Syu --overwrite '*'
+ 
+ step "installing ztOS's packages (this is the long part)"
+ ch $P -S --needed $PACKAGES
+@@ -490,6 +504,7 @@ def run_stage(s: Settings, log: Path) -> None:
          "DEVSRC": os.environ.get("ZTOS_DEVICE") or str(ROOT / "devices" / DEVICES.get(s.target, "none")),
          "DEVROOT": os.environ.get("ZTOS_DEVICE") or str(ROOT),
          "GSITAR": str(output(s)),
@@ -65,7 +75,7 @@ index 5783ce0..1596401
          "PATH": os.environ.get("PATH", "/usr/bin"),
      }
      script = s.dir / "stage.sh"
-@@ -635,5 +649,8 @@ def build(s: Settings) -> Path:
+@@ -635,5 +650,8 @@ def build(s: Settings) -> Path:
          say(f"ready: {disk} ({disk.stat().st_size // (1024 ** 3)} GB)")
          return disk
      image = s.dir / "root.img"
