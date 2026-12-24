@@ -1,0 +1,12 @@
+[Unit]
+Description=Galaxy Note8: set the Bluetooth address from EFS
+After=local-fs.target systemd-udevd.service ztos-greatlte-firmware.service
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ztos-greatlte-btaddr
+
+[Install]
+WantedBy=bluetooth.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Galaxy Note8: copy the Samsung firmware from this phone's own partitions
+Documentation=file:///vendor/ztos/README-greatlte.md
+After=local-fs.target systemd-udevd.service
+Before=bluetooth.service NetworkManager.service
+ConditionPathExists=!/var/lib/ztos/greatlte-firmware.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ztos-greatlte-firmware
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Galaxy Note8: sound card output route (speaker or headphones)
+After=sound.target ztos-greatlte-firmware.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/ztos-greatlte-audio
+
+[Install]
+WantedBy=multi-user.target

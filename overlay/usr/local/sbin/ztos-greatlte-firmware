@@ -1,0 +1,135 @@
+#!/bin/sh
+# Copy this phone's Samsung firmware into /usr/lib/firmware, from its own
+# partitions: ztOS images carry no Samsung blobs. Runs once, at the first
+# boot (ztos-greatlte-firmware.service); `ztos-greatlte-firmware --force`
+# runs it again. Ported from the Galaxy S8+ layer (ztos-d2l-firmware), which
+# was ported from dream2lte-mainline's TWRP installer: the Note8 shares the
+# S8+'s BCM4361, ABOX audio and MFC hardware.
+#
+#   VENDOR     WiFi, Bluetooth patch file, ABOX audio DSP, MFC video decoder
+#              (ext4 on Samsung's own firmware, EROFS on One UI 9)
+#   EFS        which Bluetooth module this unit has (semco or murata)
+#   RECOVERY   the APM firmware's CPU frequency (DVFS) plugin, which is built
+#   / BOOT     into Samsung 4.4 kernels: TWRP's in RECOVERY once ztOS's
+#              kernel is in BOOT. Found by kfw, checked by its sha256.
+set -u
+
+FW=/usr/lib/firmware
+DONE=/var/lib/ztos/greatlte-firmware.done
+KFW=/usr/local/libexec/ztos-greatlte/kfw
+DVFS=exynos8895_acpm_dvfs.fw
+DVFS_SHA256=a272830513378dc2fc5bfa23a3d08dbff38fffdf47b5b6c3de572cd4d0eea7e2
+
+say() { echo "ztos-greatlte-firmware: $*"; }
+
+if [ "${1:-}" != --force ] && [ -e "$DONE" ]; then
+	say "already done ($DONE); --force to copy again"
+	exit 0
+fi
+
+part() {	# the block device of a GPT partition name, waiting for udev
+	i=0
+	while [ $i -lt 50 ]; do
+		[ -b "/dev/disk/by-partlabel/$1" ] && { readlink -f "/dev/disk/by-partlabel/$1"; return 0; }
+		sleep 0.2; i=$((i + 1))
+	done
+	return 1
+}
+
+W=$(mktemp -d)
+trap 'umount "$W/vendor" "$W/efs" 2>/dev/null; rm -rf "$W"' EXIT
+mkdir -p "$W/vendor" "$W/efs" "$FW/brcm" "$FW/abox" "$(dirname "$DONE")"
+new=0
+miss=
+
+# copy SRC DST: one file from VENDOR, counted when it is new or changed.
+# SRC may list places to look in, "a|b": the first that exists is taken.
+copy() {
+	for src in $(echo "$1" | tr '|' ' '); do
+		[ -f "$W/vendor/$src" ] || continue
+		if ! cmp -s "$W/vendor/$src" "$FW/$2"; then
+			install -m644 "$W/vendor/$src" "$FW/$2" && new=$((new + 1))
+		fi
+		return 0
+	done
+	miss="$miss $1"
+}
+
+# ---- the CPU frequency plugin, out of a Samsung kernel ----------------------
+if [ -f "$FW/$DVFS" ] && [ "$(sha256sum < "$FW/$DVFS" | cut -d' ' -f1)" = $DVFS_SHA256 ]; then
+	say "CPU frequency plugin: already in place"
+elif [ -x "$KFW" ]; then
+	found=
+	for name in RECOVERY BOOT; do
+		dev=$(part $name) || continue
+		dd if="$dev" of="$W/part.img" bs=1M count=64 2>/dev/null || continue
+		n=$("$KFW" "$W/part.img" $DVFS "$W/dvfs" 2>/dev/null)
+		rm -f "$W/part.img"
+		i=0
+		while [ $i -lt "${n:-0}" ]; do
+			if [ "$(sha256sum < "$W/dvfs.$i" | cut -d' ' -f1)" = $DVFS_SHA256 ]; then
+				install -m644 "$W/dvfs.$i" "$FW/$DVFS"
+				found=$name; new=$((new + 1))
+				break 2
+			fi
+			i=$((i + 1))
+		done
+		rm -f "$W"/dvfs.*
+	done
+	if [ -n "$found" ]; then
+		say "CPU frequency plugin: from $found"
+	else
+		say "WARNING: no CPU frequency plugin with the known checksum:" \
+			"the CPUs stay at the bootloader's clocks, about half speed." \
+			"(the Note8's kernel may carry a different plugin: report it)"
+	fi
+else
+	say "WARNING: $KFW missing: no CPU frequency plugin"
+fi
+
+# ---- VENDOR -----------------------------------------------------------------
+# VENDOR is ext4 on Samsung's own firmware, EROFS on One UI 9
+if dev=$(part VENDOR) && { mount -t ext4 -o ro,noload "$dev" "$W/vendor" 2>/dev/null ||
+			   mount -t erofs -o ro "$dev" "$W/vendor" 2>/dev/null ||
+			   mount -o ro "$dev" "$W/vendor" 2>/dev/null; }; then
+	# WiFi: the B0 firmware with the r02j NVRAM is what the S8+'s module
+	# takes; the Note8 shares the BCM4361. Stock firmware keeps these in
+	# etc/wifi, newer custom ROMs often in firmware/.
+	copy "etc/wifi/bcmdhd_sta.bin_b0|firmware/bcmdhd_sta.bin_b0" brcm/brcmfmac4361-pcie.bin
+	copy "etc/wifi/nvram.txt_r02j_b0|firmware/nvram.txt_r02j_b0" brcm/brcmfmac4361-pcie.txt
+	copy "etc/wifi/bcmdhd_clm.blob|firmware/bcmdhd_clm.blob" brcm/brcmfmac4361-pcie.clm_blob
+
+	# Bluetooth patch file: semco or murata module, as EFS says
+	mod=semco
+	if efs=$(part EFS) && mount -t ext4 -o ro,noload "$efs" "$W/efs" 2>/dev/null; then
+		grep -q '"WIFI":"murata' "$W/efs/FactoryApp/HwPartInform" 2>/dev/null && mod=murata
+		umount "$W/efs"
+	fi
+	copy "firmware/bcm4361B0_$mod.hcd|etc/firmware/bcm4361B0_$mod.hcd" brcm/BCM4347B0.hcd
+
+	# the ABOX audio DSP (Calliope) and its parameter files
+	for f in calliope_sram calliope_dram calliope_iva; do copy "firmware/$f.bin|etc/firmware/$f.bin" $f.bin; done
+	for f in SoundBoosterParam dsm dsm_tune APBargeIn_AUDIO_SLSI APBiBF_AUDIO_SLSI AP_AUDIO_SLSI; do
+		copy "firmware/$f.bin|etc/firmware/$f.bin" abox/$f.bin
+	done
+
+	# the MFC video decoder
+	copy "firmware/mfc_fw.bin|etc/firmware/mfc_fw.bin" s5p-mfc-v11.fw
+
+	# the sensor hub's firmware patch (the greatlte DT names it)
+	copy "firmware/bcm4773-sensorhub-great.patch|etc/firmware/bcm4773-sensorhub-great.patch" bcm4773-sensorhub-great.patch
+
+	umount "$W/vendor"
+	say "VENDOR: $new new files (Bluetooth module: $mod)"
+	[ -n "$miss" ] && say "WARNING: not on VENDOR:$miss"
+else
+	say "WARNING: cannot mount VENDOR (ext4 or EROFS): no WiFi, Bluetooth, sound or" \
+		"video decoding. Flash a Samsung-based firmware first, then: ztos-greatlte-firmware --force"
+fi
+
+date -u +%FT%TZ > "$DONE"
+if [ "$new" -gt 0 ] && [ "${1:-}" != --force ]; then
+	say "rebooting once so the drivers find their firmware"
+	systemctl --no-block reboot
+fi
+exit 0

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Galaxy Note8: the sound card's output route at boot. The Note8 shares the
+# S8+'s audio (ABOX DSP -> CS47L93 codec for the headphones on HPOUT2,
+# MAX98506 amplifier on UAIF4 for the loudspeaker) and its machine driver
+# (SND_SOC_SAMSUNG_DREAM_CS47L93); the card plays to one of them, picked
+# with the "Output" control. There is no jack detection yet, so the route
+# is fixed: OUTPUT=Speaker (default) or OUTPUT=Headphones in
+# /etc/ztos/greatlte-audio.conf. Ported from the S8+ layer.
+set -u
+OUTPUT=Speaker
+[ -r /etc/ztos/greatlte-audio.conf ] && . /etc/ztos/greatlte-audio.conf
+
+card=
+i=0	# the card appears once the ABOX firmware is up
+while [ $i -lt 30 ]; do
+	for c in dream2lte greatlte; do
+		[ -e "/proc/asound/$c" ] && card=$c && break 2
+	done
+	sleep 0.5; i=$((i + 1))
+done
+[ -n "$card" ] || { echo "ztos-greatlte-audio: no ABOX sound card" >&2; exit 1; }
+
+c="amixer -c $card -q cset"
+# the headphone path, so switching Output later is enough
+$c name="HPOUT2 Digital Switch" on
+$c name="HPOUT2L Input 1" AIF1RX1
+$c name="HPOUT2R Input 1" AIF1RX2
+exec $c name="Output" "$OUTPUT"

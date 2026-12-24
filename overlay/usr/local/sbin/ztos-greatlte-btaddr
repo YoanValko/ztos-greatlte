@@ -1,0 +1,48 @@
+#!/bin/sh
+# Galaxy Note8: give the BCM4361 its real Bluetooth address. It comes up
+# with a placeholder (43:47:B0:00:1F:AC), which the kernel marks
+# "unconfigured"; the real one is in EFS (bluetooth/bt_addr), kept in
+# /etc/bluetooth/bt_addr after the first read. Ported from the S8+ layer
+# (ztos-d2l-btaddr), which was ported from dream2lte-mainline's
+# rootfs/armtix-btaddr: the phones share the BCM4361 on UART1.
+set -u
+say() { echo "ztos-greatlte-btaddr: $*"; }
+
+i=0	# hci_uart probes from udev; give it a moment
+while [ ! -e /sys/class/bluetooth/hci0 ] && [ $i -lt 20 ]; do
+	sleep 0.5; i=$((i + 1))
+done
+[ -e /sys/class/bluetooth/hci0 ] || { say "no hci0"; exit 0; }
+
+addr=$(cat /etc/bluetooth/bt_addr 2>/dev/null)
+if [ -z "$addr" ]; then
+	m=$(mktemp -d)
+	if mount -o ro,noload /dev/disk/by-partlabel/EFS "$m" 2>/dev/null ||
+	   mount -o ro /dev/disk/by-partlabel/EFS "$m" 2>/dev/null; then
+		addr=$(cat "$m/bluetooth/bt_addr" 2>/dev/null)
+		umount "$m"
+	fi
+	rmdir "$m"
+	if [ -n "$addr" ]; then
+		mkdir -p /etc/bluetooth
+		echo "$addr" > /etc/bluetooth/bt_addr
+	fi
+fi
+[ -n "$addr" ] || { say "no address in EFS"; exit 1; }
+
+# hci0 appears before the patch file is loaded (a few seconds at boot); mgmt
+# only takes the address once the controller reports it missing ("Invalid
+# Index" before that).
+i=0
+while [ $i -lt 40 ]; do
+	cfg=$(btmgmt --index 0 config 2>/dev/null)
+	case "$cfg" in
+	*"missing options: public-address"*)
+		btmgmt --index 0 public-addr "$addr" > /dev/null && { say "address set"; exit 0; } ;;
+	*"missing options:"*|*"Primary controller"*)
+		say "already configured"; exit 0 ;;
+	esac
+	sleep 0.5; i=$((i + 1))
+done
+say "hci0 never asked for its address"
+exit 1

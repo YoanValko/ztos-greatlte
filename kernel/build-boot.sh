@@ -208,6 +208,43 @@ cp -a "$D2L/shim" "$B/shim"
 make -C "$B/shim" CROSS_COMPILE="$CROSS" IMAGE="$IMAGE" \
 	BOARDS="N950:$DTB" DEV_RECOVERY="$DEV_RECOVERY" LZ4="${LZ4:-0}" > /dev/null
 mkdir -p "$(dirname "$OUT")"
-python3 -I "$D2L/tools/mkbootimg.py" --kernel "$B/shim/shim.bin" --dt "$B/dt-4.4.img" -o "$OUT"
+# --probe: an external initramfs carrying the modules worth testing
+# (the boot image's built-in initramfs stays; this one's /init and the
+# modules are unpacked over it)
+RAMDISK=()
+if [ "$PROBE" = 1 ]; then
+	say "packing the probe initramfs with its modules"
+	PL=$T/probe-list.txt
+	{
+		echo "dir /bin 755 0 0"
+		echo "dir /dev 755 0 0"
+		echo "dir /lib 755 0 0"
+		echo "dir /modules 755 0 0"
+		echo "dir /proc 755 0 0"
+		echo "dir /sys 755 0 0"
+		echo "dir /tmp 755 0 0"
+		echo "dir /mnt 755 0 0"
+		echo "nod /dev/console 600 0 0 c 5 1"
+		echo "nod /dev/kmsg 644 0 0 c 1 11"
+		echo "file /bin/busybox $(realpath "$BUSYBOX") 755 0 0"
+		echo "file /bin/rbt $T/rbt 755 0 0"
+		echo "file /bin/devmem $T/devmem 755 0 0"
+		echo "file /bin/chgmode $T/chgmode 755 0 0"
+		echo "file /init $T/init 755 0 0"
+		[ -z "${BUSYBOX_LOADER:-}" ] ||
+			echo "file /lib/ld-musl-aarch64.so.1 $(realpath "$BUSYBOX_LOADER") 755 0 0"
+		for m in cfg80211.ko rfkill.ko brcmutil.ko brcmfmac.ko \
+			 wwan.ko gnss.ko samsung-shannon.ko clk-acpm.ko \
+			 acpm-protocol.ko sec-acpm.ko i2c-exynos-acpm-pmic.ko \
+			 max77865-pmic.ko ff-memless.ko erofs.ko bcm4773-sensorhub.ko; do
+			f=$(find "$B/modules/lib/modules/$KVER/kernel" -name "$m" | head -1)
+			[ -n "$f" ] || die "probe module not built: $m"
+			echo "file /modules/$m $f 644 0 0"
+		done
+	} > "$PL"
+	"$K/usr/gen_init_cpio" "$PL" | gzip -9 > "$T/probe-initramfs.cpio.gz"
+	RAMDISK=(--ramdisk "$T/probe-initramfs.cpio.gz")
+fi
+python3 -I "$D2L/tools/mkbootimg.py" --kernel "$B/shim/shim.bin" "${RAMDISK[@]}" --dt "$B/dt-4.4.img" -o "$OUT"
 sha256sum "$OUT" | cut -d' ' -f1 > "$OUT.sha256"
 say "$OUT ($KVER, dev-recovery=$DEV_RECOVERY, probe=$PROBE, lz4=${LZ4:-0}); not flashed"

@@ -1,9 +1,18 @@
 #!/bin/busybox sh
-# greatlte bring-up probe init: collect a hardware report from the mainline
-# kernel and save it to the CACHE partition (safe: Android and TWRP both
-# treat CACHE as scratch; TWRP mounts it at /cache), then reboot to TWRP.
-# USERDATA is never mounted or written. Everything also goes to /dev/kmsg,
-# so the report is on screen and in pstore for the next boot.
+# greatlte bring-up probe v3: wait for deferred probes, load the modules
+# worth testing in their proper dependency order, copy their firmware from
+# the phone's own VENDOR partition (read-only), then collect a full
+# hardware report and save it to the CACHE partition. USERDATA and EFS are
+# never mounted. Everything also goes to /dev/kmsg (screen + pstore).
+#
+# Load order (from modules.dep):
+#   acpm-protocol -> clk-acpm -> sec-acpm -> i2c-exynos-acpm-pmic
+#     (the S2MPS17 regulators; the touchscreen's LDOs are behind this bus,
+#      so its deferred probe only fires once this stack is up)
+#   ff-memless -> max77865-pmic        (vibration motor)
+#   rfkill -> cfg80211 -> brcmutil -> brcmfmac   (WiFi)
+#   gnss -> wwan -> samsung-shannon    (modem)
+#   erofs (to mount One UI's EROFS VENDOR), bcm4773-sensorhub (sensors)
 /bin/busybox --install -s /bin 2>/dev/null
 mount -t proc proc /proc 2>/dev/null
 mount -t sysfs sysfs /sys 2>/dev/null
@@ -12,15 +21,93 @@ mkdir -p /sys/fs/pstore
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 
 log() { echo "probe: $*" > /dev/kmsg; }
-log "=== greatlte hardware probe, mainline $(uname -r) ==="
+log "=== greatlte hardware probe v3, mainline $(uname -r) ==="
+
+# the block device of a GPT partition name (never a sdaN number)
+part() {
+	for u in /sys/class/block/*/uevent; do
+		if grep -qx "PARTNAME=$1" "$u" 2>/dev/null; then
+			sed -n 's/^DEVNAME=//p' "$u"
+			return 0
+		fi
+	done
+	return 1
+}
+
+ins() {	# ins <module>: log the outcome
+	if [ -f "/modules/$1" ]; then
+		insmod "/modules/$1" 2>/dev/null && log "insmod $1 ok" || log "insmod $1 FAILED"
+	else
+		log "missing module $1"
+	fi
+}
+
+# let built-in deferred probes settle first
+log "waiting 6 s for deferred probes"
+sleep 6
+
+# ---- ACPM first: the touchscreen's regulators are behind this bus ----
+log "loading the ACPM stack (PMIC regulators, needed by the touchscreen)"
+ins acpm-protocol.ko
+ins clk-acpm.ko
+ins sec-acpm.ko
+ins i2c-exynos-acpm-pmic.ko
+log "waiting 5 s for the deferred probes to fire (touchscreen)"
+sleep 5
+
+# ---- vibration motor ----
+ins ff-memless.ko
+ins max77865-pmic.ko
+
+# ---- firmware from this phone's own VENDOR partition (read-only) ----
+ins erofs.ko
+mkdir -p /lib/firmware/brcm
+if v=$(part VENDOR); then
+	if mount -t ext4 -o ro,noload "/dev/$v" /mnt 2>/dev/null ||
+	   mount -t erofs -o ro "/dev/$v" /mnt 2>/dev/null; then
+		for src in etc/wifi/bcmdhd_sta.bin_b0 firmware/bcmdhd_sta.bin_b0; do
+			[ -f "/mnt/$src" ] && cp "/mnt/$src" /lib/firmware/brcm/brcmfmac4361-pcie.bin && break
+		done
+		for src in etc/wifi/nvram.txt_r02j_b0 firmware/nvram.txt_r02j_b0; do
+			[ -f "/mnt/$src" ] && cp "/mnt/$src" /lib/firmware/brcm/brcmfmac4361-pcie.txt && break
+		done
+		for src in etc/wifi/bcmdhd_clm.blob firmware/bcmdhd_clm.blob; do
+			[ -f "/mnt/$src" ] && cp "/mnt/$src" /lib/firmware/brcm/brcmfmac4361-pcie.clm_blob && break
+		done
+		for src in firmware/bcm4773-sensorhub-great.patch etc/firmware/bcm4773-sensorhub-great.patch; do
+			[ -f "/mnt/$src" ] && cp "/mnt/$src" /lib/firmware/bcm4773-sensorhub-great.patch && break
+		done
+		umount /mnt 2>/dev/null
+		log "VENDOR mounted, firmware: $(ls /lib/firmware /lib/firmware/brcm 2>/dev/null | tr '\n' ' ')"
+	else
+		log "cannot mount VENDOR ($v) as ext4 or erofs"
+	fi
+else
+	log "no VENDOR partition"
+fi
+
+# ---- WiFi (firmware copied above), then the modem, then the sensors ----
+ins rfkill.ko
+ins cfg80211.ko
+ins brcmutil.ko
+ins brcmfmac.ko
+ins gnss.ko
+ins wwan.ko
+ins samsung-shannon.ko
+ins bcm4773-sensorhub.ko
+
+# give the drivers time to probe (WiFi firmware load takes a few seconds)
+log "waiting 12 s for the drivers"
+sleep 12
 
 L=/tmp/ztos-bringup.log
 {
-	echo "=== ztOS greatlte bring-up probe ==="
+	echo "=== ztOS greatlte bring-up probe v3 ==="
 	echo "--- uname ---"; uname -a
 	echo "--- cmdline ---"; cat /proc/cmdline
+	echo "--- modules loaded ---"; cat /proc/modules
 	echo "--- cpuinfo ---"; cat /proc/cpuinfo
-	echo "--- dmesg (full) ---"; dmesg
+	echo "--- dmesg (full, after module loading) ---"; dmesg
 	echo "--- interrupts ---"; cat /proc/interrupts
 	echo "--- block devices (PARTNAME inventory) ---"
 	for u in /sys/class/block/*/uevent; do
@@ -34,13 +121,17 @@ L=/tmp/ztos-bringup.log
 			[ -f "$f" ] && echo "  $(basename "$f") = $(cat "$f" 2>/dev/null)"
 		done
 	done
-	echo "--- input devices (touchscreen?) ---"
+	echo "--- input devices (touchscreen? vibration?) ---"
 	cat /proc/bus/input/devices
+	echo "--- net (wlan0?) ---"; ls /sys/class/net
+	for n in /sys/class/net/*/address; do [ -e "$n" ] && echo "$n = $(cat $n)"; done
+	echo "--- wwan (modem?) ---"; ls -la /sys/class/wwan 2>/dev/null; ls /dev/wwan* 2>/dev/null
 	echo "--- graphics / framebuffer / backlight ---"
 	ls -la /sys/class/graphics/ /sys/class/backlight/ 2>/dev/null
 	for b in /sys/class/backlight/*/brightness; do
 		[ -e "$b" ] && echo "$b = $(cat "$b")"
 	done
+	echo "--- leds ---"; ls /sys/class/leds 2>/dev/null
 	echo "--- thermal ---"
 	for t in /sys/class/thermal/thermal_zone*/temp; do
 		[ -e "$t" ] && echo "$t = $(cat "$t")"
@@ -49,7 +140,7 @@ L=/tmp/ztos-bringup.log
 	for c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq; do
 		[ -e "$c" ] && echo "$c = $(cat "$c")"
 	done
-	echo "--- net ---"; ls /sys/class/net
+	echo "--- regulators ---"; ls /sys/class/regulator 2>/dev/null
 	echo "--- i2c bus ---"; ls /sys/bus/i2c/devices 2>/dev/null
 	echo "--- spi bus ---"; ls /sys/bus/spi/devices 2>/dev/null
 	echo "--- udc (USB gadget) ---"
@@ -57,11 +148,9 @@ L=/tmp/ztos-bringup.log
 	for s in /sys/class/udc/*/state; do
 		[ -e "$s" ] && echo "$s = $(cat "$s")"
 	done
-	echo "--- regulators (count) ---"; ls /sys/class/regulator | wc -l
 	echo "--- pstore (previous boot) ---"
 	ls /sys/fs/pstore 2>/dev/null
-	cat /sys/fs/pstore/* 2>/dev/null
-	echo "=== end of probe ==="
+	echo "=== end of probe v3 ==="
 } > "$L" 2>&1
 log "report in $(wc -c < "$L") bytes"
 
@@ -89,7 +178,7 @@ else
 	echo "NO CACHE FOUND - LOG IN PSTORE" > /dev/tty0
 fi
 
-# let the display show the kernel log / Tux a little longer, then back to TWRP
+# let the display show the state a little longer, then back to TWRP
 sleep 20
 log "probe done, rebooting to recovery"
 echo "REBOOTING TO TWRP" > /dev/tty0
